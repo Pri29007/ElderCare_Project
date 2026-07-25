@@ -1,0 +1,26 @@
+# Environment variables (Secrets)
+.env
+*.env
+BackEnd/.env
+
+# Python Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python Cache & Compiled Files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# VS Code Settings & Cache
+.vscode/
+
+# Node / Frontend Dependencies (if applicable)
+node_modules/
+
+# OS-generated files
+.DS_Store
+Thumbs.db

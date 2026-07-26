@@ -61,6 +61,7 @@ export const useVideoStream = () => {
 
         if (message.type === 'analysis_result') {
           const result = message.result
+          if(!result) return
           const routing= message.routing
           setLastAnalysis({ ...result, routing})
 

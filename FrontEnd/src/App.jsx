@@ -1,39 +1,76 @@
 import { useState, useEffect } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createClient } from '@supabase/supabase-js'
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom'
+import { supabase } from './lib/supabase'
 import Dashboard from './pages/Dashboard'
 import Login from './pages/Login'
-
-const supabase = createClient(
-  import.meta.env.VITE_SUPABASE_URL,
-  import.meta.env.VITE_SUPABASE_ANON_KEY
-)
+import ErrorBoundary from './components/ErrorBoundary'
 
 const queryClient = new QueryClient()
 
-export default function App() {
-  const [user, setUser] = useState(null)
-  const [loading, setLoading] = useState(true)
+function AppRoutes() {
+  const [user, setUser] = useState(undefined)
+  const navigate = useNavigate()
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       setUser(data.session?.user || null)
-      setLoading(false)
     })
-    supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user || null)
-    })
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        const currentUser = session?.user || null
+        setUser(currentUser)
+        if (currentUser) {
+          navigate('/dashboard')
+        } else {
+          navigate('/login')
+        }
+      }
+    )
+    return () => subscription.unsubscribe()
   }, [])
 
-  if (loading) return (
-    <div style={{ minHeight: '100vh', background: '#0a0f1e', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white' }}>
-      Loading...
-    </div>
-  )
+  if (user === undefined) {
+    return (
+      <div style={{
+        minHeight: '100vh', background: '#0a0f1e',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        color: '#4a6fa5', fontSize: '14px'
+      }}>
+        Loading...
+      </div>
+    )
+  }
 
   return (
+    <Routes>
+      <Route
+        path="/login"
+        element={user ? <Navigate to="/dashboard" replace /> : <Login />}
+      />
+      <Route
+        path="/dashboard"
+        element={
+          user
+            ? <ErrorBoundary><Dashboard user={user} /></ErrorBoundary>
+            : <Navigate to="/login" replace />
+        }
+      />
+      <Route
+        path="*"
+        element={<Navigate to={user ? "/dashboard" : "/login"} replace />}
+      />
+    </Routes>
+  )
+}
+
+export default function App() {
+  return (
     <QueryClientProvider client={queryClient}>
-      {user ? <Dashboard user={user} /> : <Login onLogin={setUser} />}
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
     </QueryClientProvider>
   )
 }

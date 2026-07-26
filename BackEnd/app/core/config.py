@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     PATIENT_NAME: str
     EMERGENCY_CONTACT_1_PHONE: str  # Add this line with the others
     EMERGENCY_CONTACT_2_PHONE: str
+    AMBULANCE_PHONE: str
     # CORS
     FRONTEND_URL: str = "http://localhost:5173"
 

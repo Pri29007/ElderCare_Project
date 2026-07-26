@@ -28,9 +28,15 @@ export default function Dashboard({ user }) {
   const [activeTab, setActiveTab] = useState('dashboard')
 
   const {
-    addAlert, startEmergencyTimer, activeEmergency,
-    timerSeconds, cancelEmergency, alerts,
-    dispatchEmergency, dispatching, dispatchedEmergency
+    addAlert,
+    startEmergencyTimer,
+    activeEmergency,
+    timerSeconds,
+    cancelEmergency,
+    alerts,
+    dispatchEmergency,
+    dispatching,
+    dispatchedEmergency
   } = useAlertStore()
 
   const { isStreaming, motionScore, isAnalyzing, lastAnalysis } = useStreamStore()
@@ -43,6 +49,7 @@ export default function Dashboard({ user }) {
   const [savingEdit, setSavingEdit] = useState(false)
   const [uploading, setUploading] = useState(false)
 
+  // Load patient from Supabase
   const loadPatient = async () => {
     setPatientLoading(true)
     setPatientError('')
@@ -57,10 +64,7 @@ export default function Dashboard({ user }) {
         .maybeSingle()
 
       if (error) throw error
-      if (!data) {
-        setPatientError('NO_PATIENT_ROW')
-        return
-      }
+      if (!data) { setPatientError('NO_PATIENT_ROW'); return }
       setPatient(data)
     } catch (err) {
       setPatientError(err.message)
@@ -73,20 +77,52 @@ export default function Dashboard({ user }) {
     loadPatient()
   }, [])
 
+  // Load alerts from DB once patient is known
+  useEffect(() => {
+    if (!patient) return
+    const loadAlertsFromDB = async () => {
+      try {
+        const res = await fetch(
+          `${BACKEND_URL}/api/medical/alerts?patient_id=${patient.id}`
+        )
+        const data = await res.json()
+        if (data.alerts && data.alerts.length > 0) {
+          data.alerts.forEach(alert => {
+            addAlert({
+              ...alert,
+              id: alert.id || Date.now(),
+              timestamp: alert.timestamp,
+              outcome: alert.outcome || 'pending'
+            })
+          })
+          console.log(`[Dashboard] Loaded ${data.alerts.length} alerts from DB`)
+        }
+      } catch (err) {
+        console.error('[Dashboard] Failed to load alerts:', err)
+      }
+    }
+    loadAlertsFromDB()
+  }, [patient])
+
+  // Socket connection
   useEffect(() => {
     connectSocket('default')
 
     socket.on('distress_alert', (data) => {
       const alert = {
         ...data.result,
+        db_id: data.alert?.db_id,
         session_id: data.session_id,
         timestamp: new Date().toISOString(),
         id: Date.now(),
         outcome: 'pending'
       }
       addAlert(alert)
-      if (alert.urgency === 'critical' || alert.urgency === 'high' ||
-          alert.distress_type === 'fall') {
+      if (
+        alert.urgency === 'critical' ||
+        alert.urgency === 'high' ||
+        alert.distress_type === 'fall'
+      ) {
         startEmergencyTimer(alert)
       }
     })
@@ -124,16 +160,12 @@ export default function Dashboard({ user }) {
     try {
       const { data: { user: currentUser } } = await supabase.auth.getUser()
       const path = `${currentUser.id}/${Date.now()}_${file.name}`
-
       const { error: uploadError } = await supabase.storage
         .from('medical-reports')
         .upload(path, file, { contentType: 'application/pdf', upsert: true })
       if (uploadError) throw uploadError
-
       const { data: urlData } = supabase.storage
-        .from('medical-reports')
-        .getPublicUrl(path)
-
+        .from('medical-reports').getPublicUrl(path)
       const { data, error } = await supabase
         .from('patients')
         .update({
@@ -142,9 +174,7 @@ export default function Dashboard({ user }) {
           medical_report_uploaded_at: new Date().toISOString()
         })
         .eq('id', patient.id)
-        .select()
-        .single()
-
+        .select().single()
       if (error) throw error
       setPatient(data)
       alert('Report uploaded successfully!')
@@ -167,15 +197,13 @@ export default function Dashboard({ user }) {
           .upload(path, reportFile, { contentType: 'application/pdf', upsert: true })
         if (uploadError) throw uploadError
         const { data: urlData } = supabase.storage
-          .from('medical-reports')
-          .getPublicUrl(path)
+          .from('medical-reports').getPublicUrl(path)
         reportUpdates = {
           medical_report_url: urlData.publicUrl,
           medical_report_name: reportFile.name,
           medical_report_uploaded_at: new Date().toISOString()
         }
       }
-
       const { data, error } = await supabase
         .from('patients')
         .update({
@@ -194,9 +222,7 @@ export default function Dashboard({ user }) {
           ...reportUpdates
         })
         .eq('id', patient.id)
-        .select()
-        .single()
-
+        .select().single()
       if (error) throw error
       setPatient(data)
       setEditing(false)
@@ -220,6 +246,7 @@ export default function Dashboard({ user }) {
     }
   ]
 
+  // Loading states
   if (patientLoading) {
     return (
       <div style={{
@@ -242,21 +269,15 @@ export default function Dashboard({ user }) {
         <div style={{ color: '#f87171', fontSize: '16px', fontWeight: '700' }}>
           Patient profile not found
         </div>
-        <div style={{
-          color: '#4a6fa5', fontSize: '13px',
-          textAlign: 'center', maxWidth: '300px'
-        }}>
+        <div style={{ color: '#4a6fa5', fontSize: '13px', textAlign: 'center', maxWidth: '300px' }}>
           Your login works but patient details weren't saved during signup.
           Please sign out and sign up again.
         </div>
-        <button
-          onClick={handleLogout}
-          style={{
-            padding: '12px 24px', background: '#1d4ed8',
-            border: 'none', borderRadius: '10px',
-            color: 'white', cursor: 'pointer', fontSize: '14px', fontWeight: '600'
-          }}
-        >
+        <button onClick={handleLogout} style={{
+          padding: '12px 24px', background: '#1d4ed8', border: 'none',
+          borderRadius: '10px', color: 'white', cursor: 'pointer',
+          fontSize: '14px', fontWeight: '600'
+        }}>
           Sign Out & Try Again
         </button>
       </div>
@@ -271,14 +292,10 @@ export default function Dashboard({ user }) {
         flexDirection: 'column', gap: '12px', color: '#f87171'
       }}>
         <div>Error: {patientError}</div>
-        <button
-          onClick={loadPatient}
-          style={{
-            padding: '8px 16px', background: '#1d4ed8',
-            border: 'none', borderRadius: '8px',
-            color: 'white', cursor: 'pointer'
-          }}
-        >
+        <button onClick={loadPatient} style={{
+          padding: '8px 16px', background: '#1d4ed8', border: 'none',
+          borderRadius: '8px', color: 'white', cursor: 'pointer'
+        }}>
           Retry
         </button>
       </div>
@@ -295,7 +312,6 @@ export default function Dashboard({ user }) {
         display: 'flex', flexDirection: 'column',
         padding: '24px 0', flexShrink: 0
       }}>
-        {/* Logo */}
         <div style={{ padding: '0 20px 32px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div style={{
@@ -315,7 +331,6 @@ export default function Dashboard({ user }) {
           </div>
         </div>
 
-        {/* Nav */}
         <nav style={{ flex: 1, padding: '0 12px' }}>
           {tabs.map(tab => (
             <button
@@ -327,8 +342,7 @@ export default function Dashboard({ user }) {
                 cursor: 'pointer', marginBottom: '4px',
                 fontSize: '13px', fontWeight: '500',
                 background: activeTab === tab.id ? '#1e3a6e' : 'transparent',
-                color: activeTab === tab.id ? '#60a5fa' : '#6b7fa3',
-                transition: 'all 0.2s'
+                color: activeTab === tab.id ? '#60a5fa' : '#6b7fa3'
               }}
             >
               <tab.icon size={16} />
@@ -337,7 +351,6 @@ export default function Dashboard({ user }) {
           ))}
         </nav>
 
-        {/* Patient pill */}
         {patient && (
           <div style={{ padding: '16px 12px 0', borderTop: '1px solid #1e2d4a' }}>
             <div style={{
@@ -362,18 +375,12 @@ export default function Dashboard({ user }) {
                   </div>
                 </div>
               </div>
-              <div style={{
-                marginTop: '8px', display: 'flex',
-                alignItems: 'center', gap: '6px'
-              }}>
+              <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <div style={{
                   width: '6px', height: '6px', borderRadius: '50%',
                   background: isStreaming ? '#22c55e' : '#64748b'
                 }} />
-                <span style={{
-                  fontSize: '10px',
-                  color: isStreaming ? '#22c55e' : '#64748b'
-                }}>
+                <span style={{ fontSize: '10px', color: isStreaming ? '#22c55e' : '#64748b' }}>
                   {isStreaming ? 'Being Monitored' : 'Not Monitored'}
                 </span>
               </div>
@@ -381,7 +388,6 @@ export default function Dashboard({ user }) {
           </div>
         )}
 
-        {/* Logout */}
         <button
           onClick={handleLogout}
           style={{
@@ -389,8 +395,7 @@ export default function Dashboard({ user }) {
             display: 'flex', alignItems: 'center', gap: '8px',
             padding: '10px 12px', borderRadius: '10px',
             border: '1px solid #1e2d4a', background: 'transparent',
-            color: '#64748b', cursor: 'pointer',
-            fontSize: '13px', fontWeight: '500'
+            color: '#64748b', cursor: 'pointer', fontSize: '13px', fontWeight: '500'
           }}
         >
           <LogOut size={14} />
@@ -413,18 +418,14 @@ export default function Dashboard({ user }) {
             {activeTab === 'alerts' && 'Alert History'}
           </h1>
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-            {alerts.filter(a =>
-              a.urgency === 'high' || a.urgency === 'critical'
-            ).length > 0 && (
+            {alerts.filter(a => a.urgency === 'high' || a.urgency === 'critical').length > 0 && (
               <div style={{
                 background: '#7f1d1d', borderRadius: '20px', padding: '4px 12px',
                 fontSize: '12px', color: '#fca5a5',
                 display: 'flex', alignItems: 'center', gap: '6px'
               }}>
                 <AlertTriangle size={12} />
-                {alerts.filter(a =>
-                  a.urgency === 'high' || a.urgency === 'critical'
-                ).length} emergencies today
+                {alerts.filter(a => a.urgency === 'high' || a.urgency === 'critical').length} emergencies today
               </div>
             )}
             <div style={{ fontSize: '12px', color: '#4a6fa5' }}>
@@ -435,18 +436,18 @@ export default function Dashboard({ user }) {
           </div>
         </div>
 
-        {/* Page content */}
+        {/* Content */}
         <div style={{ flex: 1, overflow: 'auto', padding: '24px' }}>
 
-          {/* ── DASHBOARD TAB ── */}
+          {/* DASHBOARD TAB */}
           {activeTab === 'dashboard' && (
             <div style={{ display: 'grid', gap: '20px' }}>
 
-              {/* Active emergency banner */}
-              {(activeEmergency || alerts.some(a => a.urgency === 'high' || a.urgency === 'critical' || a.distress_detected===true || a.distress_type==="fall")) && !dispatchEmergency && (
+              {/* Emergency banner — only when active AND not yet dispatched */}
+              {activeEmergency && !dispatchedEmergency && (
                 <div style={{
                   background: 'linear-gradient(135deg, #450a0a, #7f1d1d)',
-                  border: '1px solid #ef4444', borderRadius: '16px', padding: '20px'
+                  border: '2px solid #ef4444', borderRadius: '16px', padding: '20px'
                 }}>
                   <div style={{
                     display: 'flex', alignItems: 'center',
@@ -473,7 +474,7 @@ export default function Dashboard({ user }) {
                     </div>
                     <div style={{ textAlign: 'right' }}>
                       <div style={{
-                        fontSize: '32px', fontWeight: '800',
+                        fontSize: '36px', fontWeight: '800',
                         fontFamily: 'monospace', color: 'white'
                       }}>
                         {formatTime(timerSeconds)}
@@ -486,7 +487,7 @@ export default function Dashboard({ user }) {
 
                   <p style={{
                     fontSize: '13px', color: '#fecaca', marginBottom: '16px',
-                    background: '#7f1d1d50', padding: '8px 12px', borderRadius: '8px'
+                    background: '#7f1d1d50', padding: '10px 12px', borderRadius: '8px'
                   }}>
                     {activeEmergency?.description || 'Distress detected'}
                   </p>
@@ -495,7 +496,7 @@ export default function Dashboard({ user }) {
                     <button
                       onClick={cancelEmergency}
                       style={{
-                        padding: '12px', borderRadius: '12px',
+                        padding: '14px', borderRadius: '12px',
                         border: '1px solid #374151', background: '#1f2937',
                         color: 'white', cursor: 'pointer', fontSize: '14px',
                         fontWeight: '600',
@@ -510,15 +511,14 @@ export default function Dashboard({ user }) {
                       onClick={() => {
                         navigator.geolocation.getCurrentPosition(
                           (pos) => dispatchEmergency(
-                            pos.coords.latitude,
-                            pos.coords.longitude
+                            pos.coords.latitude, pos.coords.longitude
                           ),
                           () => dispatchEmergency(28.7041, 77.1025)
                         )
                       }}
                       disabled={dispatching}
                       style={{
-                        padding: '12px', borderRadius: '12px', border: 'none',
+                        padding: '14px', borderRadius: '12px', border: 'none',
                         background: dispatching
                           ? '#7f1d1d'
                           : 'linear-gradient(135deg, #dc2626, #b91c1c)',
@@ -539,13 +539,10 @@ export default function Dashboard({ user }) {
               {/* Dispatched confirmation */}
               {dispatchedEmergency && (
                 <div style={{
-                  background: '#0d1f0d', border: '1px solid #22c55e',
+                  background: '#0d1f0d', border: '2px solid #22c55e',
                   borderRadius: '16px', padding: '20px'
                 }}>
-                  <div style={{
-                    display: 'flex', alignItems: 'center',
-                    gap: '12px', marginBottom: '12px'
-                  }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
                     <div style={{
                       width: '40px', height: '40px', background: '#16a34a',
                       borderRadius: '50%',
@@ -554,9 +551,7 @@ export default function Dashboard({ user }) {
                       <Phone size={20} color="white" />
                     </div>
                     <div>
-                      <div style={{
-                        fontWeight: '700', fontSize: '16px', color: '#4ade80'
-                      }}>
+                      <div style={{ fontWeight: '700', fontSize: '16px', color: '#4ade80' }}>
                         ✅ Emergency Services Called
                       </div>
                       <div style={{ fontSize: '12px', color: '#86efac' }}>
@@ -566,18 +561,16 @@ export default function Dashboard({ user }) {
                   </div>
                   <p style={{
                     fontSize: '13px', color: '#86efac',
-                    background: '#052e1650', padding: '8px 12px',
+                    background: '#052e1650', padding: '10px 12px',
                     borderRadius: '8px', marginBottom: '12px'
                   }}>
-                    SMS sent to emergency contacts. Hospital notified.
+                    SMS sent to emergency contacts and ambulance.
                     {dispatchedEmergency.address
                       ? ` Location: ${dispatchedEmergency.address}`
                       : ''}
                   </p>
                   <button
-                    onClick={() =>
-                      useAlertStore.setState({ dispatchedEmergency: null })
-                    }
+                    onClick={() => useAlertStore.setState({ dispatchedEmergency: null })}
                     style={{
                       padding: '8px 16px', borderRadius: '10px',
                       border: '1px solid #166534', background: 'transparent',
@@ -590,9 +583,7 @@ export default function Dashboard({ user }) {
               )}
 
               {/* Main grid */}
-              <div style={{
-                display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px'
-              }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
 
                 {/* Camera feed */}
                 <div style={{
@@ -605,9 +596,7 @@ export default function Dashboard({ user }) {
                   }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <Camera size={16} color="#3b82f6" />
-                      <span style={{
-                        fontSize: '14px', fontWeight: '600', color: 'white'
-                      }}>
+                      <span style={{ fontSize: '14px', fontWeight: '600', color: 'white' }}>
                         Live Camera
                       </span>
                     </div>
@@ -616,22 +605,13 @@ export default function Dashboard({ user }) {
                         display: 'flex', alignItems: 'center', gap: '6px',
                         background: '#7f1d1d', padding: '3px 10px', borderRadius: '20px'
                       }}>
-                        <div style={{
-                          width: '6px', height: '6px',
-                          background: '#ef4444', borderRadius: '50%'
-                        }} />
-                        <span style={{
-                          fontSize: '11px', color: '#fca5a5', fontWeight: '600'
-                        }}>
-                          LIVE
-                        </span>
+                        <div style={{ width: '6px', height: '6px', background: '#ef4444', borderRadius: '50%' }} />
+                        <span style={{ fontSize: '11px', color: '#fca5a5', fontWeight: '600' }}>LIVE</span>
                       </div>
                     )}
                   </div>
 
-                  <div style={{
-                    position: 'relative', background: '#020810', aspectRatio: '16/9'
-                  }}>
+                  <div style={{ position: 'relative', background: '#020810', aspectRatio: '16/9' }}>
                     {!isStreaming && (
                       <div style={{
                         position: 'absolute', inset: 0,
@@ -639,24 +619,17 @@ export default function Dashboard({ user }) {
                         alignItems: 'center', justifyContent: 'center', gap: '12px'
                       }}>
                         <Eye size={40} color="#1e2d4a" />
-                        <span style={{ color: '#2d4a7a', fontSize: '13px' }}>
-                          Camera Offline
-                        </span>
+                        <span style={{ color: '#2d4a7a', fontSize: '13px' }}>Camera Offline</span>
                       </div>
                     )}
                     <video
-                      ref={videoRef}
-                      autoPlay muted playsInline
+                      ref={videoRef} autoPlay muted playsInline
                       style={{
                         width: '100%', height: '100%', objectFit: 'cover',
                         display: isStreaming ? 'block' : 'none'
                       }}
                     />
-                    <canvas
-                      ref={canvasRef}
-                      width={640} height={480}
-                      style={{ display: 'none' }}
-                    />
+                    <canvas ref={canvasRef} width={640} height={480} style={{ display: 'none' }} />
                     {isStreaming && isAnalyzing && (
                       <div style={{
                         position: 'absolute', top: '12px', right: '12px',
@@ -680,33 +653,27 @@ export default function Dashboard({ user }) {
 
                   <div style={{ padding: '16px', display: 'flex', gap: '10px' }}>
                     <button
-                      onClick={startStream}
-                      disabled={isStreaming}
+                      onClick={startStream} disabled={isStreaming}
                       style={{
                         flex: 1, padding: '10px', borderRadius: '10px', border: 'none',
-                        background: isStreaming
-                          ? '#1e2d4a'
-                          : 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                        background: isStreaming ? '#1e2d4a' : 'linear-gradient(135deg, #2563eb, #1d4ed8)',
                         color: isStreaming ? '#4a6fa5' : 'white',
                         cursor: isStreaming ? 'not-allowed' : 'pointer',
                         fontSize: '13px', fontWeight: '600',
-                        display: 'flex', alignItems: 'center',
-                        justifyContent: 'center', gap: '6px'
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px'
                       }}
                     >
                       <Camera size={14} /> Start Monitoring
                     </button>
                     <button
-                      onClick={stopStream}
-                      disabled={!isStreaming}
+                      onClick={stopStream} disabled={!isStreaming}
                       style={{
                         flex: 1, padding: '10px', borderRadius: '10px', border: 'none',
                         background: !isStreaming ? '#1e2d4a' : '#7f1d1d',
                         color: !isStreaming ? '#4a6fa5' : '#fca5a5',
                         cursor: !isStreaming ? 'not-allowed' : 'pointer',
                         fontSize: '13px', fontWeight: '600',
-                        display: 'flex', alignItems: 'center',
-                        justifyContent: 'center', gap: '6px'
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px'
                       }}
                     >
                       <CameraOff size={14} /> Stop
@@ -719,29 +686,19 @@ export default function Dashboard({ user }) {
                       background: lastAnalysis.distress_detected ? '#450a0a' : '#052e16',
                       border: `1px solid ${lastAnalysis.distress_detected ? '#dc2626' : '#166534'}`
                     }}>
-                      <div style={{
-                        display: 'flex', alignItems: 'center',
-                        gap: '6px', marginBottom: '4px'
-                      }}>
-                        <Activity
-                          size={12}
-                          color={lastAnalysis.distress_detected ? '#f87171' : '#4ade80'}
-                        />
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                        <Activity size={12} color={lastAnalysis.distress_detected ? '#f87171' : '#4ade80'} />
                         <span style={{
                           fontSize: '11px', fontWeight: '700',
                           color: lastAnalysis.distress_detected ? '#f87171' : '#4ade80'
                         }}>
                           {lastAnalysis.distress_detected ? '⚠️ DISTRESS' : '✅ ALL CLEAR'}
                         </span>
-                        <span style={{
-                          marginLeft: 'auto', fontSize: '11px', color: '#64748b'
-                        }}>
+                        <span style={{ marginLeft: 'auto', fontSize: '11px', color: '#64748b' }}>
                           {((lastAnalysis.confidence || 0) * 100).toFixed(0)}% confidence
                         </span>
                       </div>
-                      <p style={{
-                        fontSize: '11px', color: '#94a3b8', lineHeight: '1.4'
-                      }}>
+                      <p style={{ fontSize: '11px', color: '#94a3b8', lineHeight: '1.4' }}>
                         {lastAnalysis.description}
                       </p>
                     </div>
@@ -751,29 +708,22 @@ export default function Dashboard({ user }) {
                 {/* Right column */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
 
-                  {/* Patient summary */}
                   {patient && (
                     <div style={{
                       background: '#0d1528', borderRadius: '16px',
                       border: '1px solid #1e2d4a', padding: '20px'
                     }}>
-                      <div style={{
-                        display: 'flex', alignItems: 'center',
-                        gap: '12px', marginBottom: '16px'
-                      }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
                         <div style={{
                           width: '48px', height: '48px', borderRadius: '50%',
                           background: 'linear-gradient(135deg, #1d4ed8, #7c3aed)',
-                          display: 'flex', alignItems: 'center',
-                          justifyContent: 'center',
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
                           fontSize: '20px', fontWeight: '800', color: 'white'
                         }}>
                           {patient.name?.[0] || '?'}
                         </div>
                         <div>
-                          <div style={{
-                            fontWeight: '700', fontSize: '16px', color: 'white'
-                          }}>
+                          <div style={{ fontWeight: '700', fontSize: '16px', color: 'white' }}>
                             {patient.name}
                           </div>
                           <div style={{ fontSize: '12px', color: '#4a6fa5' }}>
@@ -788,32 +738,20 @@ export default function Dashboard({ user }) {
                           Active
                         </div>
                       </div>
-                      <div style={{
-                        display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px'
-                      }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                         {[
                           { label: 'Conditions', value: patient.conditions || 'None' },
                           { label: 'Mobility', value: patient.mobility || '—' },
-                          {
-                            label: 'Emergency Contact',
-                            value: patient.emergency_contact_1_name || '—'
-                          },
+                          { label: 'Emergency Contact', value: patient.emergency_contact_1_name || '—' },
                           { label: 'Phone', value: patient.phone || '—' }
                         ].map(item => (
-                          <div
-                            key={item.label}
-                            style={{
-                              background: '#131f38', borderRadius: '10px', padding: '10px'
-                            }}
-                          >
-                            <div style={{
-                              fontSize: '10px', color: '#4a6fa5', marginBottom: '3px'
-                            }}>
+                          <div key={item.label} style={{
+                            background: '#131f38', borderRadius: '10px', padding: '10px'
+                          }}>
+                            <div style={{ fontSize: '10px', color: '#4a6fa5', marginBottom: '3px' }}>
                               {item.label}
                             </div>
-                            <div style={{
-                              fontSize: '12px', color: '#cbd5e1', fontWeight: '500'
-                            }}>
+                            <div style={{ fontSize: '12px', color: '#cbd5e1', fontWeight: '500' }}>
                               {item.value}
                             </div>
                           </div>
@@ -822,17 +760,12 @@ export default function Dashboard({ user }) {
                     </div>
                   )}
 
-                  {/* Stats */}
-                  <div style={{
-                    display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px'
-                  }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                     {[
                       { label: 'Total Alerts', value: alerts.length, color: '#3b82f6' },
                       {
                         label: 'Emergencies',
-                        value: alerts.filter(a =>
-                          a.urgency === 'high' || a.urgency === 'critical'
-                        ).length,
+                        value: alerts.filter(a => a.urgency === 'high' || a.urgency === 'critical').length,
                         color: '#ef4444'
                       },
                       {
@@ -843,85 +776,57 @@ export default function Dashboard({ user }) {
                       {
                         label: 'Avg Confidence',
                         value: alerts.length > 0
-                          ? `${(alerts.reduce((s, a) =>
-                              s + (a.confidence || 0), 0
-                            ) / alerts.length * 100).toFixed(0)}%`
+                          ? `${(alerts.reduce((s, a) => s + (a.confidence || 0), 0) / alerts.length * 100).toFixed(0)}%`
                           : '—',
                         color: '#22c55e'
                       }
                     ].map(stat => (
-                      <div
-                        key={stat.label}
-                        style={{
-                          background: '#0d1528', borderRadius: '12px',
-                          border: '1px solid #1e2d4a',
-                          padding: '16px', textAlign: 'center'
-                        }}
-                      >
-                        <div style={{
-                          fontSize: '28px', fontWeight: '800', color: stat.color
-                        }}>
+                      <div key={stat.label} style={{
+                        background: '#0d1528', borderRadius: '12px',
+                        border: '1px solid #1e2d4a', padding: '16px', textAlign: 'center'
+                      }}>
+                        <div style={{ fontSize: '28px', fontWeight: '800', color: stat.color }}>
                           {stat.value}
                         </div>
-                        <div style={{
-                          fontSize: '11px', color: '#4a6fa5', marginTop: '2px'
-                        }}>
+                        <div style={{ fontSize: '11px', color: '#4a6fa5', marginTop: '2px' }}>
                           {stat.label}
                         </div>
                       </div>
                     ))}
                   </div>
 
-                  {/* Latest alert */}
                   {alerts.length > 0 && (
                     <div style={{
                       background: '#0d1528', borderRadius: '16px',
                       border: '1px solid #1e2d4a', padding: '16px'
                     }}>
-                      <div style={{
-                        fontSize: '12px', color: '#4a6fa5',
-                        marginBottom: '10px', fontWeight: '600'
-                      }}>
+                      <div style={{ fontSize: '12px', color: '#4a6fa5', marginBottom: '10px', fontWeight: '600' }}>
                         LATEST ALERT
                       </div>
                       <div style={{
                         background: '#131f38', borderRadius: '10px', padding: '12px',
                         borderLeft: `3px solid ${urgencyColors[alerts[0].urgency] || '#64748b'}`
                       }}>
-                        <div style={{
-                          display: 'flex', justifyContent: 'space-between',
-                          marginBottom: '6px'
-                        }}>
-                          <span style={{
-                            fontSize: '12px', fontWeight: '600',
-                            color: 'white', textTransform: 'capitalize'
-                          }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
+                          <span style={{ fontSize: '12px', fontWeight: '600', color: 'white', textTransform: 'capitalize' }}>
                             {alerts[0].distress_type?.replace('_', ' ')}
                           </span>
                           <span style={{ fontSize: '11px', color: '#4a6fa5' }}>
                             {new Date(alerts[0].timestamp).toLocaleTimeString()}
                           </span>
                         </div>
-                        <p style={{
-                          fontSize: '11px', color: '#64748b', lineHeight: '1.4'
-                        }}>
+                        <p style={{ fontSize: '11px', color: '#64748b', lineHeight: '1.4' }}>
                           {alerts[0].description}
                         </p>
                         {alerts[0].outcome && alerts[0].outcome !== 'pending' && (
                           <div style={{
                             marginTop: '6px', display: 'inline-block',
-                            padding: '2px 8px', borderRadius: '20px', fontSize: '10px',
-                            fontWeight: '600',
-                            background: alerts[0].outcome === 'patient_safe'
-                              ? '#052e16' : '#450a0a',
-                            color: alerts[0].outcome === 'patient_safe'
-                              ? '#4ade80' : '#f87171',
-                            border: `1px solid ${alerts[0].outcome === 'patient_safe'
-                              ? '#166534' : '#dc2626'}`
+                            padding: '2px 8px', borderRadius: '20px', fontSize: '10px', fontWeight: '600',
+                            background: alerts[0].outcome === 'patient_safe' ? '#052e16' : '#450a0a',
+                            color: alerts[0].outcome === 'patient_safe' ? '#4ade80' : '#f87171',
+                            border: `1px solid ${alerts[0].outcome === 'patient_safe' ? '#166534' : '#dc2626'}`
                           }}>
-                            {alerts[0].outcome === 'patient_safe'
-                              ? '✅ Patient Safe'
-                              : '🚨 Emergency Called'}
+                            {alerts[0].outcome === 'patient_safe' ? '✅ Patient Safe' : '🚨 Emergency Called'}
                           </div>
                         )}
                       </div>
@@ -940,14 +845,9 @@ export default function Dashboard({ user }) {
                   background: '#0d1528', borderRadius: '16px',
                   border: '1px solid #dc2626', padding: '20px'
                 }}>
-                  <div style={{
-                    display: 'flex', alignItems: 'center',
-                    gap: '8px', marginBottom: '16px'
-                  }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
                     <MapPin size={16} color="#ef4444" />
-                    <span style={{
-                      fontSize: '14px', fontWeight: '600', color: 'white'
-                    }}>
+                    <span style={{ fontSize: '14px', fontWeight: '600', color: 'white' }}>
                       Nearby Hospitals
                     </span>
                   </div>
@@ -957,7 +857,7 @@ export default function Dashboard({ user }) {
             </div>
           )}
 
-          {/* ── PATIENT TAB ── */}
+          {/* PATIENT TAB */}
           {activeTab === 'patient' && (
             editing ? (
               <div style={{ maxWidth: '600px' }}>
@@ -981,10 +881,7 @@ export default function Dashboard({ user }) {
               </div>
             ) : (
               patient && (
-                <div style={{
-                  display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px'
-                }}>
-                  {/* Patient info */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
                   <div style={{
                     background: '#0d1528', borderRadius: '16px',
                     border: '1px solid #1e2d4a', padding: '24px'
@@ -1019,16 +916,11 @@ export default function Dashboard({ user }) {
                       ['Medical Conditions', patient.conditions || 'None recorded'],
                       ['Mobility', patient.mobility]
                     ].map(([label, value]) => (
-                      <div
-                        key={label}
-                        style={{
-                          display: 'flex', justifyContent: 'space-between',
-                          padding: '10px 0', borderBottom: '1px solid #1a2540'
-                        }}
-                      >
-                        <span style={{ fontSize: '13px', color: '#4a6fa5' }}>
-                          {label}
-                        </span>
+                      <div key={label} style={{
+                        display: 'flex', justifyContent: 'space-between',
+                        padding: '10px 0', borderBottom: '1px solid #1a2540'
+                      }}>
+                        <span style={{ fontSize: '13px', color: '#4a6fa5' }}>{label}</span>
                         <span style={{
                           fontSize: '13px', color: 'white',
                           fontWeight: '500', textAlign: 'right', maxWidth: '55%'
@@ -1039,10 +931,7 @@ export default function Dashboard({ user }) {
                     ))}
                   </div>
 
-                  {/* Right column */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-
-                    {/* Emergency contacts */}
                     <div style={{
                       background: '#0d1528', borderRadius: '16px',
                       border: '1px solid #1e2d4a', padding: '24px'
@@ -1054,34 +943,22 @@ export default function Dashboard({ user }) {
                         Emergency Contacts
                       </h3>
                       {[
-                        ['Contact 1', patient.emergency_contact_1_name,
-                          patient.emergency_contact_1_phone],
+                        ['Contact 1', patient.emergency_contact_1_name, patient.emergency_contact_1_phone],
                         ...(patient.emergency_contact_2_name
-                          ? [['Contact 2', patient.emergency_contact_2_name,
-                              patient.emergency_contact_2_phone]]
+                          ? [['Contact 2', patient.emergency_contact_2_name, patient.emergency_contact_2_phone]]
                           : [])
                       ].map(([label, name, phone]) => (
-                        <div
-                          key={label}
-                          style={{
-                            padding: '10px 0', borderBottom: '1px solid #1a2540'
-                          }}
-                        >
-                          <div style={{
-                            fontSize: '11px', color: '#4a6fa5', marginBottom: '2px'
-                          }}>
+                        <div key={label} style={{ padding: '10px 0', borderBottom: '1px solid #1a2540' }}>
+                          <div style={{ fontSize: '11px', color: '#4a6fa5', marginBottom: '2px' }}>
                             {label}
                           </div>
-                          <div style={{
-                            fontSize: '13px', color: 'white', fontWeight: '500'
-                          }}>
+                          <div style={{ fontSize: '13px', color: 'white', fontWeight: '500' }}>
                             {name} — {phone}
                           </div>
                         </div>
                       ))}
                     </div>
 
-                    {/* Medical report */}
                     <div style={{
                       background: '#0d1528', borderRadius: '16px',
                       border: '1px solid #1e2d4a', padding: '24px'
@@ -1095,8 +972,7 @@ export default function Dashboard({ user }) {
                       {patient.medical_report_url ? (
                         <a
                           href={patient.medical_report_url}
-                          target="_blank"
-                          rel="noreferrer"
+                          target="_blank" rel="noreferrer"
                           style={{
                             display: 'flex', alignItems: 'center', gap: '8px',
                             padding: '10px 12px', background: '#131f38',
@@ -1107,19 +983,14 @@ export default function Dashboard({ user }) {
                         >
                           <FileText size={14} />
                           {patient.medical_report_name}
-                          <span style={{
-                            marginLeft: 'auto', color: '#4a6fa5', fontSize: '11px'
-                          }}>
+                          <span style={{ marginLeft: 'auto', color: '#4a6fa5', fontSize: '11px' }}>
                             {patient.medical_report_uploaded_at
-                              ? new Date(patient.medical_report_uploaded_at)
-                                  .toLocaleDateString()
+                              ? new Date(patient.medical_report_uploaded_at).toLocaleDateString()
                               : ''}
                           </span>
                         </a>
                       ) : (
-                        <p style={{
-                          color: '#2d4a7a', fontSize: '13px', marginBottom: '12px'
-                        }}>
+                        <p style={{ color: '#2d4a7a', fontSize: '13px', marginBottom: '12px' }}>
                           No report uploaded yet
                         </p>
                       )}
@@ -1129,14 +1000,9 @@ export default function Dashboard({ user }) {
                         cursor: uploading ? 'not-allowed' : 'pointer',
                         color: '#4a6fa5', fontSize: '13px'
                       }}>
-                        {uploading
-                          ? 'Uploading...'
-                          : patient.medical_report_url
-                            ? '+ Upload Newer Report'
-                            : '+ Upload PDF Report'}
+                        {uploading ? 'Uploading...' : patient.medical_report_url ? '+ Upload Newer Report' : '+ Upload PDF Report'}
                         <input
-                          type="file"
-                          accept=".pdf,application/pdf"
+                          type="file" accept=".pdf,application/pdf"
                           onChange={handleReportUpload}
                           disabled={uploading}
                           style={{ display: 'none' }}
@@ -1149,17 +1015,12 @@ export default function Dashboard({ user }) {
             )
           )}
 
-          {/* ── ALERTS TAB ── */}
+          {/* ALERTS TAB */}
           {activeTab === 'alerts' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {alerts.length === 0 ? (
-                <div style={{
-                  textAlign: 'center', padding: '60px', color: '#2d4a7a'
-                }}>
-                  <Bell
-                    size={48}
-                    style={{ margin: '0 auto 12px', opacity: 0.3 }}
-                  />
+                <div style={{ textAlign: 'center', padding: '60px', color: '#2d4a7a' }}>
+                  <Bell size={48} style={{ margin: '0 auto 12px', opacity: 0.3 }} />
                   <p>No alerts recorded yet</p>
                   <p style={{ fontSize: '12px', marginTop: '8px', color: '#1e2d4a' }}>
                     Start monitoring to begin
@@ -1167,19 +1028,12 @@ export default function Dashboard({ user }) {
                 </div>
               ) : (
                 alerts.map(alert => (
-                  <div
-                    key={alert.id}
-                    style={{
-                      background: '#0d1528', borderRadius: '14px', padding: '16px',
-                      border: '1px solid #1e2d4a',
-                      borderLeft: `4px solid ${urgencyColors[alert.urgency] || '#64748b'}`
-                    }}
-                  >
-                    {/* Alert header */}
-                    <div style={{
-                      display: 'flex', alignItems: 'center',
-                      gap: '10px', marginBottom: '8px'
-                    }}>
+                  <div key={alert.id} style={{
+                    background: '#0d1528', borderRadius: '14px', padding: '16px',
+                    border: '1px solid #1e2d4a',
+                    borderLeft: `4px solid ${urgencyColors[alert.urgency] || '#64748b'}`
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
                       <span style={{
                         background: (urgencyColors[alert.urgency] || '#64748b') + '30',
                         color: urgencyColors[alert.urgency] || '#64748b',
@@ -1194,29 +1048,15 @@ export default function Dashboard({ user }) {
                       }}>
                         {alert.distress_type?.replace('_', ' ') || 'Unknown'}
                       </span>
-                      <span style={{
-                        marginLeft: 'auto', fontSize: '12px', color: '#4a6fa5'
-                      }}>
+                      <span style={{ marginLeft: 'auto', fontSize: '12px', color: '#4a6fa5' }}>
                         {new Date(alert.timestamp).toLocaleTimeString()}
                       </span>
                     </div>
-
-                    {/* Description */}
-                    <p style={{
-                      fontSize: '13px', color: '#94a3b8', lineHeight: '1.5'
-                    }}>
+                    <p style={{ fontSize: '13px', color: '#94a3b8', lineHeight: '1.5' }}>
                       {alert.description}
                     </p>
-
-                    {/* Confidence bar */}
-                    <div style={{
-                      marginTop: '8px', display: 'flex',
-                      alignItems: 'center', gap: '8px'
-                    }}>
-                      <div style={{
-                        flex: 1, height: '3px',
-                        background: '#1e2d4a', borderRadius: '3px'
-                      }}>
+                    <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <div style={{ flex: 1, height: '3px', background: '#1e2d4a', borderRadius: '3px' }}>
                         <div style={{
                           width: `${(alert.confidence || 0) * 100}%`,
                           height: '100%', background: '#3b82f6', borderRadius: '3px'
@@ -1226,19 +1066,14 @@ export default function Dashboard({ user }) {
                         {((alert.confidence || 0) * 100).toFixed(0)}% confidence
                       </span>
                     </div>
-
-                    {/* Outcome badge */}
                     {alert.outcome && alert.outcome !== 'pending' && (
                       <div style={{
                         marginTop: '10px', display: 'inline-block',
                         padding: '4px 12px', borderRadius: '20px',
                         fontSize: '11px', fontWeight: '600',
-                        background: alert.outcome === 'patient_safe'
-                          ? '#052e16' : '#450a0a',
-                        color: alert.outcome === 'patient_safe'
-                          ? '#4ade80' : '#f87171',
-                        border: `1px solid ${alert.outcome === 'patient_safe'
-                          ? '#166534' : '#dc2626'}`
+                        background: alert.outcome === 'patient_safe' ? '#052e16' : '#450a0a',
+                        color: alert.outcome === 'patient_safe' ? '#4ade80' : '#f87171',
+                        border: `1px solid ${alert.outcome === 'patient_safe' ? '#166534' : '#dc2626'}`
                       }}>
                         {alert.outcome === 'patient_safe'
                           ? '✅ False Alarm — Patient Safe'

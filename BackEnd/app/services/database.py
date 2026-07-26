@@ -13,11 +13,10 @@ async def save_alert(
     patient_id: str = None,
     video_url: str = None
 ) -> dict:
-    """Save alert to Supabase"""
     try:
         result = supabase.table("alerts").insert({
             "session_id": session_id,
-            "patient_id": patient_id,
+            "patient_id": patient_id,  # Now properly passed
             "distress_type": distress_type,
             "confidence": confidence,
             "description": description,
@@ -25,6 +24,7 @@ async def save_alert(
             "outcome": "pending",
             "video_url": video_url
         }).execute()
+        print(f"[DB] Alert saved with patient_id: {patient_id}")
         return result.data[0] if result.data else None
     except Exception as e:
         print(f"[DB] Save alert error: {e}")

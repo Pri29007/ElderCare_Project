@@ -26,7 +26,6 @@ async def list_reports(patient_id: str):
 
 @router.patch("/alerts/{alert_id}/outcome")
 async def set_outcome(alert_id: str, outcome: str):
-    """Called when user clicks I'm Safe or Call Now"""
     result = await update_alert_outcome(alert_id, outcome)
     return {"status": "updated", "alert": result}
 

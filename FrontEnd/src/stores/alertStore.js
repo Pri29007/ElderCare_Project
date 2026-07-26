@@ -1,5 +1,20 @@
 import { create } from 'zustand'
 
+const BACKEND = 'http://localhost:8000'
+
+async function updateOutcomeInDB(dbId, outcome) {
+  if (!dbId) return
+  try {
+    await fetch(
+      `${BACKEND}/api/medical/alerts/${dbId}/outcome?outcome=${outcome}`,
+      { method: 'PATCH' }
+    )
+    console.log(`[DB] Outcome updated: ${outcome}`)
+  } catch (err) {
+    console.error('[DB] Outcome update failed:', err)
+  }
+}
+
 export const useAlertStore = create((set, get) => ({
   alerts: [],
   activeEmergency: null,
@@ -10,8 +25,9 @@ export const useAlertStore = create((set, get) => ({
 
   addAlert: (alert) => set((state) => ({
     alerts: [
-      { ...alert, id: Date.now(), outcome: 'pending' },
-      ...state.alerts
+      { ...alert, id: alert.id || Date.now(), outcome: alert.outcome || 'pending' },
+      ...state.alerts.filter(a => a.session_id !== alert.session_id ||
+        a.id !== alert.id)
     ].slice(0, 100)
   })),
 
@@ -49,26 +65,24 @@ export const useAlertStore = create((set, get) => ({
     const { emergencyTimer, activeEmergency } = get()
     if (emergencyTimer) clearInterval(emergencyTimer)
 
-    if (activeEmergency) {
-      set(state => ({
-        alerts: state.alerts.map(a =>
-          a.session_id === activeEmergency.session_id && a.outcome === 'pending'
-            ? { ...a, outcome: 'patient_safe' }
-            : a
-        )
-      }))
+    if (activeEmergency?.db_id) {
+      updateOutcomeInDB(activeEmergency.db_id, 'patient_safe')
     }
 
-    set({
+    set(state => ({
+      alerts: state.alerts.map(a =>
+        a.session_id === activeEmergency?.session_id && a.outcome === 'pending'
+          ? { ...a, outcome: 'patient_safe' }
+          : a
+      ),
       activeEmergency: null,
       emergencyTimer: null,
       timerSeconds: 180,
       dispatching: false
-    })
+    }))
   },
 
   autoDispatch: async () => {
-    // Called when timer hits 0 — use default coords
     await get().dispatchEmergency(28.7041, 77.1025)
   },
 
@@ -81,7 +95,7 @@ export const useAlertStore = create((set, get) => ({
     if (emergencyTimer) clearInterval(emergencyTimer)
 
     try {
-      const response = await fetch('http://localhost:8000/api/emergency/dispatch', {
+      const response = await fetch(`${BACKEND}/api/emergency/dispatch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -92,6 +106,10 @@ export const useAlertStore = create((set, get) => ({
         })
       })
       const data = await response.json()
+
+      if (activeEmergency?.db_id) {
+        await updateOutcomeInDB(activeEmergency.db_id, 'emergency_called')
+      }
 
       const dispatched = {
         ...activeEmergency,

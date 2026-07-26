@@ -32,3 +32,13 @@ async def get_alerts():
 async def get_active_alerts():
     # Alerts in last 10 minutes
     return {"alerts": [a for a in alerts_store if a.get("urgency") in ["high", "critical"]]}
+@router.get("/test-memory")
+async def test_memory(patient_id: str= None):
+    from app.services.memory import get_weekly_pattern
+    from app.services.rag import get_patient_context
+    pattern = await get_weekly_pattern(patient_id=patient_id)
+    context = await get_patient_context(patient_id=patient_id)
+    return {
+        "pattern": pattern,
+        "patient_context_preview": context[:300] if context else "No context"
+    }

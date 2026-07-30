@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react'
 import { MapContainer, TileLayer, Marker, Popup, Circle } from 'react-leaflet'
-import { useAlertStore } from '../../stores/alertStore'
 import { socket } from '../../lib/socket'
 import 'leaflet/dist/leaflet.css'
 import L from 'leaflet'
 
-// Fix Leaflet default marker icons (known Vite issue)
 delete L.Icon.Default.prototype._getIconUrl
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
@@ -13,48 +11,76 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 })
 
-// Custom icons
 const patientIcon = new L.Icon({
   iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-red.png',
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34],
+  iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34],
 })
 
 const hospitalIcon = new L.Icon({
   iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-blue.png',
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34],
+  iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34],
 })
 
-export default function HospitalMap() {
-  const [userLocation, setUserLocation] = useState(null)
+export default function HospitalMap({ patientAddress }) {
+  const [patientLocation, setPatientLocation] = useState(null)
   const [hospitals, setHospitals] = useState([])
   const [address, setAddress] = useState('')
   const [loading, setLoading] = useState(false)
-  const { activeEmergency } = useAlertStore()
+  const [error, setError] = useState('')
 
-  // Get user location on mount
+  // Geocode patient's registered address
+  const geocodeAddress = async (addressStr) => {
+    try {
+      const encoded = encodeURIComponent(addressStr)
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?q=${encoded}&format=json&limit=1`,
+        { headers: { 'User-Agent': 'ElderCareAI/1.0' } }
+      )
+      const data = await res.json()
+      if (data && data.length > 0) {
+        const lat = parseFloat(data[0].lat)
+        const lon = parseFloat(data[0].lon)
+        setPatientLocation([lat, lon])
+        setAddress(addressStr)
+        return { lat, lon }
+      }
+    } catch (err) {
+      console.error('Geocode failed:', err)
+    }
+    return null
+  }
+
+  const fetchHospitals = async (lat, lon) => {
+    setLoading(true)
+    try {
+      const res = await fetch(
+        `http://localhost:8000/api/emergency/hospitals?lat=${lat}&lon=${lon}`
+      )
+      const data = await res.json()
+      setHospitals(data.hospitals || [])
+    } catch (err) {
+      setError('Could not load hospitals')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   useEffect(() => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLocation([pos.coords.latitude, pos.coords.longitude])
-      },
-      (err) => console.error('Location error:', err),
-      { enableHighAccuracy: true }
-    )
-  }, [])
+    const init = async () => {
+      if (patientAddress) {
+        // Use patient's registered address
+        const coords = await geocodeAddress(patientAddress)
+        if (coords) {
+          await fetchHospitals(coords.lat, coords.lon)
+        }
+      }
+    }
+    init()
+  }, [patientAddress])
 
-  // Fetch hospitals when location is available
-  useEffect(() => {
-    if (!userLocation) return
-    fetchHospitals()
-  }, [userLocation])
-
-  // Listen for emergency dispatch event
+  // Listen for emergency dispatch to update hospitals
   useEffect(() => {
     socket.on('emergency_dispatched', (data) => {
       if (data.hospitals) setHospitals(data.hospitals)
@@ -63,131 +89,96 @@ export default function HospitalMap() {
     return () => socket.off('emergency_dispatched')
   }, [])
 
-  const fetchHospitals = async () => {
-    if (!userLocation) return
-    setLoading(true)
-    try {
-      const [lat, lon] = userLocation
-      const res = await fetch(
-        `http://localhost:8000/api/emergency/hospitals?lat=${lat}&lon=${lon}`
-      )
-      const data = await res.json()
-      setHospitals(data.hospitals || [])
-    } catch (err) {
-      console.error('Hospital fetch failed:', err)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  if (!userLocation) {
+  if (!patientLocation) {
     return (
-      <div className="flex items-center justify-center h-64 bg-gray-900 rounded-xl text-gray-400">
-        📍 Getting your location...
+      <div style={{
+        padding: '20px', textAlign: 'center',
+        color: '#4a6fa5', fontSize: '13px'
+      }}>
+        {loading
+          ? '📍 Finding hospitals near patient location...'
+          : error || '📍 Loading patient location...'}
       </div>
     )
   }
 
   return (
-    <div className="space-y-3">
-      {/* Address display */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
       {address && (
-        <div className="bg-gray-800 rounded-lg p-3 text-sm text-gray-300">
-          📍 <span className="text-white">{address}</span>
+        <div style={{
+          background: '#131f38', borderRadius: '8px',
+          padding: '8px 12px', fontSize: '12px', color: '#94a3b8'
+        }}>
+          📍 Patient location: <span style={{ color: 'white' }}>{address}</span>
         </div>
       )}
 
-      {/* Emergency banner on map */}
-      {activeEmergency && (
-        <div className="bg-red-900/50 border border-red-500 rounded-lg p-2 text-red-300 text-sm text-center animate-pulse">
-          🚨 Emergency active — showing nearest hospitals
-        </div>
-      )}
-
-      {/* Map */}
-      <div className="rounded-xl overflow-hidden border border-gray-700">
+      <div style={{ borderRadius: '12px', overflow: 'hidden', border: '1px solid #1e2d4a' }}>
         <MapContainer
-          center={userLocation}
+          center={patientLocation}
           zoom={14}
-          style={{ height: '350px', width: '100%' }}
+          style={{ height: '320px', width: '100%' }}
         >
           <TileLayer
             attribution='© OpenStreetMap contributors'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
 
-          {/* Patient location */}
-          <Marker position={userLocation} icon={patientIcon}>
+          <Marker position={patientLocation} icon={patientIcon}>
             <Popup>
-              <div className="text-center">
-                <strong>🏠 Patient Location</strong>
-                {address && <p className="text-xs mt-1">{address}</p>}
-              </div>
+              <strong>🏠 Patient Location</strong>
+              <p style={{ fontSize: '11px', marginTop: '4px' }}>{address}</p>
             </Popup>
           </Marker>
 
-          {/* 500m radius circle */}
           <Circle
-            center={userLocation}
+            center={patientLocation}
             radius={500}
             pathOptions={{ color: 'red', fillColor: 'red', fillOpacity: 0.05 }}
           />
 
-          {/* Hospital markers */}
-          {hospitals.map((hospital, idx) => (
-            <Marker
-              key={idx}
-              position={[hospital.lat, hospital.lon]}
-              icon={hospitalIcon}
-            >
+          {hospitals.map((h, idx) => (
+            <Marker key={idx} position={[h.lat, h.lon]} icon={hospitalIcon}>
               <Popup>
-                <div>
-                  <strong>🏥 {hospital.name}</strong>
-                  <p className="text-xs mt-1">
-                    Distance: {hospital.distance_km} km
-                  </p>
-                  {hospital.phone !== 'Not available' && (
-                    <p className="text-xs">📞 {hospital.phone}</p>
-                  )}
-                  {hospital.address && (
-                    <p className="text-xs text-gray-600">{hospital.address}</p>
-                  )}
-                </div>
+                <strong>🏥 {h.name}</strong>
+                <p style={{ fontSize: '11px' }}>Distance: {h.distance_km} km</p>
+                {h.phone !== 'Not available' && (
+                  <p style={{ fontSize: '11px' }}>📞 {h.phone}</p>
+                )}
               </Popup>
             </Marker>
           ))}
         </MapContainer>
       </div>
 
-      {/* Hospital list below map */}
       {hospitals.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="text-sm font-medium text-gray-400">
-            Nearest Hospitals ({hospitals.length} found)
-          </h3>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div style={{ fontSize: '12px', color: '#4a6fa5', fontWeight: '600' }}>
+            NEAREST HOSPITALS
+          </div>
           {hospitals.map((h, idx) => (
-            <div
-              key={idx}
-              className={`flex items-center justify-between p-3 rounded-lg border ${
-                idx === 0
-                  ? 'bg-blue-900/30 border-blue-600'
-                  : 'bg-gray-800 border-gray-700'
-              }`}
-            >
+            <div key={idx} style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              padding: '12px', borderRadius: '10px',
+              background: idx === 0 ? '#1e3a6e20' : '#131f38',
+              border: `1px solid ${idx === 0 ? '#3b82f6' : '#1e2d4a'}`
+            }}>
               <div>
-                <p className="text-white text-sm font-medium">
+                <div style={{ fontSize: '13px', color: 'white', fontWeight: '500' }}>
                   {idx === 0 && '⭐ '}{h.name}
-                </p>
-                {h.address && (
-                  <p className="text-gray-400 text-xs">{h.address}</p>
+                </div>
+                {h.address && h.address !== 'Address not listed' && (
+                  <div style={{ fontSize: '11px', color: '#4a6fa5', marginTop: '2px' }}>
+                    {h.address}
+                  </div>
                 )}
               </div>
-              <div className="text-right">
-                <p className="text-blue-400 text-sm font-bold">
+              <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: '12px' }}>
+                <div style={{ fontSize: '14px', color: '#60a5fa', fontWeight: '700' }}>
                   {h.distance_km} km
-                </p>
+                </div>
                 {h.phone !== 'Not available' && (
-                  <p className="text-gray-400 text-xs">{h.phone}</p>
+                  <div style={{ fontSize: '11px', color: '#4a6fa5' }}>{h.phone}</div>
                 )}
               </div>
             </div>
@@ -196,15 +187,15 @@ export default function HospitalMap() {
       )}
 
       {loading && (
-        <p className="text-center text-gray-500 text-sm">
+        <div style={{ textAlign: 'center', color: '#4a6fa5', fontSize: '12px' }}>
           Finding nearby hospitals...
-        </p>
+        </div>
       )}
 
-      {!loading && hospitals.length === 0 && (
-        <p className="text-center text-gray-500 text-sm">
-          No hospitals found nearby. Check your location permissions.
-        </p>
+      {!loading && hospitals.length === 0 && patientLocation && (
+        <div style={{ textAlign: 'center', color: '#4a6fa5', fontSize: '12px' }}>
+          No hospitals found within 10km of patient location
+        </div>
       )}
     </div>
   )

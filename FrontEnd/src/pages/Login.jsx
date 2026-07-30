@@ -28,73 +28,69 @@ export default function Login() {
   }
 
   const handleSignup = async (fields, reportFile) => {
-    setLoading(true)
-    setError('')
-    try {
-      // 1. Create auth user
-      const { data, error: signUpError } = await supabase.auth.signUp({
-        email: fields.email,
-        password: fields.password
-      })
-      if (signUpError) throw signUpError
-      if (!data.user) {
-        setError('Check your email to confirm your account before signing in.')
-        setLoading(false)
-        return
-      }
-      const userId = data.user.id
-
-      // 2. Upload medical report if provided
-      let medical_report_url = null
-      let medical_report_name = null
-      if (reportFile) {
-        const path = `${userId}/${reportFile.name}`
-        const { error: uploadError } = await supabase.storage
-          .from('medical-reports')
-          .upload(path, reportFile, {
-            contentType: 'application/pdf',
-            upsert: true
-          })
-        if (uploadError) throw uploadError
-        const { data: urlData } = supabase.storage
-          .from('medical-reports')
-          .getPublicUrl(path)
-        medical_report_url = urlData.publicUrl
-        medical_report_name = reportFile.name
-      }
-
-      // 3. Insert patient row
-      const { error: insertError } = await supabase.from('patients').insert({
-        id: userId,
-        name: fields.name,
-        email: fields.email,
-        phone: fields.phone,
-        address: fields.address,
-        blood_group: fields.blood_group,
-        conditions: fields.conditions,
-        mobility: fields.mobility,
-        emergency_contact_1_name: fields.emergency_contact_1_name,
-        emergency_contact_1_phone: fields.emergency_contact_1_phone,
-        emergency_contact_1_email: fields.emergency_contact_1_email || null,
-        emergency_contact_2_name: fields.emergency_contact_2_name || null,
-        emergency_contact_2_phone: fields.emergency_contact_2_phone || null,
-        emergency_contact_2_email: fields.emergency_contact_2_email || null,
-        medical_report_url,
-        medical_report_name,
-        medical_report_uploaded_at: medical_report_url
-          ? new Date().toISOString()
-          : null
-      })
-      if (insertError) throw insertError
-
-      // Navigation handled automatically by onAuthStateChange in App.jsx
-
-    } catch (err) {
-      setError(err.message)
-    } finally {
+  setLoading(true)
+  setError('')
+  try {
+    const { data, error: signUpError } = await supabase.auth.signUp({
+      email: fields.email,
+      password: fields.password
+    })
+    if (signUpError) throw signUpError
+    if (!data.user) {
+      setError('Check your email to confirm your account.')
       setLoading(false)
+      return
     }
+    const userId = data.user.id
+
+    let medical_report_url = null
+    let medical_report_name = null
+    if (reportFile) {
+      const path = `${userId}/${reportFile.name}`
+      const { error: uploadError } = await supabase.storage
+        .from('medical-reports')
+        .upload(path, reportFile, { contentType: 'application/pdf', upsert: true })
+      if (uploadError) throw uploadError
+      const { data: urlData } = supabase.storage
+        .from('medical-reports').getPublicUrl(path)
+      medical_report_url = urlData.publicUrl
+      medical_report_name = reportFile.name
+    }
+
+    const { error: insertError } = await supabase.from('patients').insert({
+      id: userId,
+      name: fields.name,
+      email: fields.email,
+      phone: fields.phone,
+      address: fields.address,
+      blood_group: fields.blood_group,
+      conditions: fields.conditions,
+      mobility: fields.mobility,
+      emergency_contact_1_name: fields.emergency_contact_1_name,
+      emergency_contact_1_phone: fields.emergency_contact_1_phone,
+      emergency_contact_1_email: fields.emergency_contact_1_email || null,
+      emergency_contact_2_name: fields.emergency_contact_2_name || null,
+      emergency_contact_2_phone: fields.emergency_contact_2_phone || null,
+      emergency_contact_2_email: fields.emergency_contact_2_email || null,
+      medical_report_url,
+      medical_report_name,
+      medical_report_uploaded_at: medical_report_url
+        ? new Date().toISOString() : null
+    })
+
+    if (insertError) throw insertError
+
+    // Mark as fresh signup so Dashboard knows to be patient
+    localStorage.setItem('fresh_signup', 'true')
+
+    // onAuthStateChange handles navigation automatically
+
+  } catch (err) {
+    setError(err.message)
+  } finally {
+    setLoading(false)
   }
+}
 
   return (
     <div style={{

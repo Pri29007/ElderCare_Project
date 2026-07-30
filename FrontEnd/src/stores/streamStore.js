@@ -7,6 +7,7 @@ export const useStreamStore = create((set) => ({
   isAnalyzing: false,
   lastAnalysis: null,
   wsConnection: null,
+  connectionStatus: 'disconnected',
 
   setStreaming: (val) => set({ isStreaming: val }),
   setSessionId: (id) => set({ sessionId: id }),
@@ -14,4 +15,5 @@ export const useStreamStore = create((set) => ({
   setAnalyzing: (val) => set({ isAnalyzing: val }),
   setLastAnalysis: (result) => set({ lastAnalysis: result }),
   setWsConnection: (ws) => set({ wsConnection: ws }),
+  setConnectionStatus: (status) => set({ connectionStatus: status })
 }))

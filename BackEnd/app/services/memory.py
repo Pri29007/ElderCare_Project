@@ -11,7 +11,6 @@ async def get_weekly_pattern(patient_id: str = None) -> dict:
             "distress_type, urgency, confidence, timestamp"
         ).gte("timestamp", week_ago)
 
-        # Filter by patient if provided
         if patient_id:
             query = query.eq("patient_id", patient_id)
 
@@ -62,13 +61,10 @@ def _calculate_risk(falls_week: int, falls_3_days: int) -> str:
 
 async def should_escalate_urgency(
     current_urgency: str,
-    distress_type: str
+    distress_type: str,
+    patient_id: str = None
 ) -> tuple[str, str]:
-    """
-    Based on weekly pattern, decide if we should escalate urgency.
-    Returns (new_urgency, reason)
-    """
-    pattern = await get_weekly_pattern()
+    pattern = await get_weekly_pattern(patient_id=patient_id)
     risk = pattern["risk_level"]
 
     if distress_type == "fall" and risk == "critical":

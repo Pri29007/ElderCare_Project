@@ -3,40 +3,28 @@ from app.core.socket import sio
 from app.services.twilio import send_emergency_sms
 from app.services.database import save_alert
 from app.services.memory import should_escalate_urgency, get_weekly_pattern
-from supabase import create_client
-from app.core.config import settings
 from datetime import datetime
 import asyncio
 
-supabase = create_client(settings.SUPABASE_URL, settings.SUPABASE_KEY)
-
-def get_first_patient_id() -> str | None:
-    """Get the first patient's ID from DB"""
-    try:
-        result = supabase.table("patients").select("id").limit(1).execute()
-        if result.data:
-            return result.data[0]["id"]
-    except Exception as e:
-        print(f"[EmergencyAgent] Could not fetch patient_id: {e}")
-    return None
-
 async def emergency_node(state: ElderCareState) -> ElderCareState:
     result = state["analysis_result"]
-    print(f"[EmergencyAgent] 🚨 EMERGENCY for session {state['session_id']}")
+    patient_id = state.get("patient_id")
+
+    print(f"[EmergencyAgent] 🚨 EMERGENCY for session {state['session_id']} patient {patient_id}")
 
     urgency = result.get("urgency", "high")
     distress_type = result.get("distress_type", "fall")
-    new_urgency, escalation_reason = await should_escalate_urgency(urgency, distress_type)
+
+    # Use patient_id in memory check
+    new_urgency, escalation_reason = await should_escalate_urgency(
+        urgency, distress_type, patient_id=patient_id
+    )
 
     if escalation_reason:
         print(f"[EmergencyAgent] Urgency escalated: {escalation_reason}")
         result = {**result, "urgency": new_urgency}
 
-    pattern = await get_weekly_pattern()
-
-    # Get patient_id
-    patient_id = get_first_patient_id()
-    print(f"[EmergencyAgent] Saving alert with patient_id: {patient_id}")
+    pattern = await get_weekly_pattern(patient_id=patient_id)
 
     try:
         alert_record = await save_alert(
@@ -48,6 +36,7 @@ async def emergency_node(state: ElderCareState) -> ElderCareState:
             patient_id=patient_id
         )
         db_id = alert_record["id"] if alert_record else None
+        print(f"[DB] Alert saved with patient_id: {patient_id}")
     except Exception as e:
         print(f"[EmergencyAgent] DB save failed: {e}")
         db_id = None
@@ -55,6 +44,7 @@ async def emergency_node(state: ElderCareState) -> ElderCareState:
     alert = {
         "db_id": db_id,
         "session_id": state["session_id"],
+        "patient_id": patient_id,
         "distress_type": distress_type,
         "confidence": result.get("confidence"),
         "description": result.get("description"),
@@ -93,7 +83,8 @@ async def send_sms_async(result: dict, session_id: str, pattern: dict):
 
 async def monitor_node(state: ElderCareState) -> ElderCareState:
     result = state["analysis_result"]
-    patient_id = get_first_patient_id()
+    patient_id = state.get("patient_id")
+
     try:
         await save_alert(
             session_id=state["session_id"],

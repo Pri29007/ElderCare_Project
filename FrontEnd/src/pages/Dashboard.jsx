@@ -40,7 +40,6 @@ export default function Dashboard({ user }) {
   } = useAlertStore()
 
   const { isStreaming, motionScore, isAnalyzing, lastAnalysis } = useStreamStore()
-  const { videoRef, canvasRef, startStream, stopStream } = useVideoStream()
 
   const [patient, setPatient] = useState(null)
   const [patientLoading, setPatientLoading] = useState(true)
@@ -48,30 +47,52 @@ export default function Dashboard({ user }) {
   const [editing, setEditing] = useState(false)
   const [savingEdit, setSavingEdit] = useState(false)
   const [uploading, setUploading] = useState(false)
-
+  
+  const { videoRef, canvasRef, startStream, stopStream } = useVideoStream(patient?.id)
   // Load patient from Supabase
-  const loadPatient = async () => {
-    setPatientLoading(true)
-    setPatientError('')
-    try {
-      const { data: { user: currentUser } } = await supabase.auth.getUser()
-      if (!currentUser) throw new Error('Not signed in')
+  const loadPatient = async (retries = 5) => {
+  setPatientLoading(true)
+  setPatientError('')
+  try {
+    const { data: { user: currentUser } } = await supabase.auth.getUser()
+    if (!currentUser) throw new Error('Not signed in')
 
-      const { data, error } = await supabase
-        .from('patients')
-        .select('*')
-        .eq('id', currentUser.id)
-        .maybeSingle()
+    const { data, error } = await supabase
+      .from('patients')
+      .select('*')
+      .eq('id', currentUser.id)
+      .maybeSingle()
 
-      if (error) throw error
-      if (!data) { setPatientError('NO_PATIENT_ROW'); return }
-      setPatient(data)
-    } catch (err) {
-      setPatientError(err.message)
-    } finally {
+    if (error) throw error
+
+    if (!data) {
+      const isFreshSignup = localStorage.getItem('fresh_signup') === 'true'
+
+      if (retries > 0) {
+        const delay = isFreshSignup ? 1500 : 800
+        console.log(`[Dashboard] Patient not found, retry in ${delay}ms (${retries} left)`)
+        setPatientLoading(true)
+        setTimeout(() => loadPatient(retries - 1), delay)
+        return
+      }
+
+      // Exhausted retries
+      localStorage.removeItem('fresh_signup')
+      setPatientError('NO_PATIENT_ROW')
       setPatientLoading(false)
+      return
     }
+
+    // Found patient
+    localStorage.removeItem('fresh_signup')
+    setPatient(data)
+    setPatientLoading(false)
+
+  } catch (err) {
+    setPatientError(err.message)
+    setPatientLoading(false)
   }
+}
 
   useEffect(() => {
     loadPatient()
@@ -79,30 +100,37 @@ export default function Dashboard({ user }) {
 
   // Load alerts from DB once patient is known
   useEffect(() => {
-    if (!patient) return
-    const loadAlertsFromDB = async () => {
-      try {
-        const res = await fetch(
-          `${BACKEND_URL}/api/medical/alerts?patient_id=${patient.id}`
-        )
-        const data = await res.json()
-        if (data.alerts && data.alerts.length > 0) {
-          data.alerts.forEach(alert => {
-            addAlert({
-              ...alert,
-              id: alert.id || Date.now(),
-              timestamp: alert.timestamp,
-              outcome: alert.outcome || 'pending'
-            })
+  if (!patient) return
+
+  const loadAlertsFromDB = async () => {
+    try {
+      const res = await fetch(
+        `${BACKEND_URL}/api/medical/alerts?patient_id=${patient.id}`
+      )
+      const data = await res.json()
+
+      if (data.alerts && data.alerts.length > 0) {
+        // Clear existing alerts and replace with DB alerts
+        useAlertStore.setState({ alerts: [] })
+
+        // Add each alert from DB
+        data.alerts.forEach(alert => {
+          addAlert({
+            ...alert,
+            id: alert.id,
+            timestamp: alert.timestamp,
+            outcome: alert.outcome || 'pending'
           })
-          console.log(`[Dashboard] Loaded ${data.alerts.length} alerts from DB`)
-        }
-      } catch (err) {
-        console.error('[Dashboard] Failed to load alerts:', err)
+        })
+        console.log(`[Dashboard] Loaded ${data.alerts.length} alerts from DB`)
       }
+    } catch (err) {
+      console.error('[Dashboard] Failed to load alerts:', err)
     }
-    loadAlertsFromDB()
-  }, [patient])
+  }
+
+  loadAlertsFromDB()
+}, [patient])
 
   // Socket connection
   useEffect(() => {
@@ -245,19 +273,60 @@ export default function Dashboard({ user }) {
       icon: Bell
     }
   ]
+  const handleCallEmergency = async () => {
+  if (!patient?.address) {
+    dispatchEmergency(28.7041, 77.1025)
+    return
+  }
 
+  try {
+    const encoded = encodeURIComponent(patient.address)
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?q=${encoded}&format=json&limit=1`,
+      { headers: { 'User-Agent': 'ElderCareAI/1.0' } }
+    )
+    const data = await res.json()
+    if (data && data.length > 0) {
+      dispatchEmergency(
+        parseFloat(data[0].lat),
+        parseFloat(data[0].lon)
+      )
+    } else {
+      dispatchEmergency(28.7041, 77.1025)
+    }
+  } catch {
+    dispatchEmergency(28.7041, 77.1025)
+  }
+}
   // Loading states
   if (patientLoading) {
-    return (
+  const isFreshSignup = localStorage.getItem('fresh_signup') === 'true'
+  return (
+    <div style={{
+      minHeight: '100vh', background: '#0a0f1e',
+      display: 'flex', flexDirection: 'column',
+      alignItems: 'center', justifyContent: 'center',
+      gap: '16px', color: '#4a6fa5'
+    }}>
       <div style={{
-        minHeight: '100vh', background: '#0a0f1e',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        color: '#4a6fa5', fontSize: '14px'
-      }}>
-        Loading dashboard...
+        width: '48px', height: '48px',
+        border: '3px solid #1e2d4a',
+        borderTop: '3px solid #3b82f6',
+        borderRadius: '50%',
+        animation: 'spin 1s linear infinite'
+      }} />
+      <style>{`@keyframes spin { to { transform: rotate(360deg) } }`}</style>
+      <div style={{ fontSize: '14px' }}>
+        {isFreshSignup ? 'Setting up your dashboard...' : 'Loading dashboard...'}
       </div>
-    )
-  }
+      {isFreshSignup && (
+        <div style={{ fontSize: '12px', color: '#2d4a7a' }}>
+          This may take a few seconds
+        </div>
+      )}
+    </div>
+  )
+}
 
   if (patientError === 'NO_PATIENT_ROW') {
     return (
@@ -508,14 +577,7 @@ export default function Dashboard({ user }) {
                       I'm Safe — Cancel
                     </button>
                     <button
-                      onClick={() => {
-                        navigator.geolocation.getCurrentPosition(
-                          (pos) => dispatchEmergency(
-                            pos.coords.latitude, pos.coords.longitude
-                          ),
-                          () => dispatchEmergency(28.7041, 77.1025)
-                        )
-                      }}
+                      onClick={handleCallEmergency}
                       disabled={dispatching}
                       style={{
                         padding: '14px', borderRadius: '12px', border: 'none',
@@ -851,7 +913,7 @@ export default function Dashboard({ user }) {
                       Nearby Hospitals
                     </span>
                   </div>
-                  <HospitalMap />
+                  <HospitalMap patientAddress={patient?.address}/>
                 </div>
               )}
             </div>

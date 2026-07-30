@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import socketio
-
+import os
 from app.core.config import settings
 from app.core.socket import sio
 from app.api.routes import stream, alerts, emergency, medical, patient
@@ -12,7 +12,11 @@ app.include_router(patient.router, prefix="/api/patient", tags=["patient"])
 # CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.FRONTEND_URL, "http://localhost:5173"],
+    allow_origins=[
+        settings.FRONTEND_URL,
+        "http://localhost:5173",
+        "http://localhost:3000"
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
